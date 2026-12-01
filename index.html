@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Weather</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Weather">
+<link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png">
+<style>
+:root{--bg:#eef3f8;--card:#fff;--text:#14212e;--muted:#5b6b7a;--line:#dde5ec;--accent:#0b66c3;--on:#fff;--wet:#0b66c3;--err:#a33b1f}
+@media (prefers-color-scheme:dark){:root{--bg:#0d141b;--card:#17212b;--text:#eaf1f7;--muted:#99aab9;--line:#263441;--accent:#5aaeff;--on:#06131f;--wet:#6fbaff;--err:#ff9b80}}
+:root[data-theme="light"]{--bg:#eef3f8;--card:#fff;--text:#14212e;--muted:#5b6b7a;--line:#dde5ec;--accent:#0b66c3;--on:#fff;--wet:#0b66c3;--err:#a33b1f}
+:root[data-theme="dark"]{--bg:#0d141b;--card:#17212b;--text:#eaf1f7;--muted:#99aab9;--line:#263441;--accent:#5aaeff;--on:#06131f;--wet:#6fbaff;--err:#ff9b80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 24px)}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px 14px;background:var(--accent);color:var(--on);cursor:pointer}
+button.ghost{background:var(--card);color:var(--accent);border:1px solid var(--line)}
+button:disabled{opacity:.55}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#matches{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+#matches button{text-align:left}
+.bar{display:flex;gap:8px;margin:10px 0}
+.bar button{flex:1}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+h1{font-size:1.15rem;margin:0}
+.sub{color:var(--muted);font-size:.85rem}
+.now{display:flex;align-items:center;gap:14px;margin-top:6px}
+.big{font-size:3.2rem;font-weight:700;line-height:1}
+.tabs{display:flex;gap:8px;margin-bottom:10px}
+.tabs button{flex:1}
+.row{display:grid;grid-template-columns:82px 30px 1fr auto;gap:8px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.row:last-child{border-bottom:0}
+.ico{font-size:1.5rem;text-align:center}
+.t{font-weight:700;font-size:1.1rem;text-align:right}
+a{color:var(--accent)}
+.lo{color:var(--muted);font-weight:500}
+.wet{color:var(--wet);font-weight:600}
+#status{font-size:.9rem;color:var(--muted);margin:0 2px 10px;min-height:1.2em}
+#status.err{color:var(--err)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<form id="search">
+  <input id="q" type="search" placeholder="Address, city or ZIP" aria-label="Address, city or ZIP" autocomplete="street-address" enterkeyhint="search">
+  <button type="submit">Search</button>
+</form>
+<div id="matches"></div>
+<div class="bar">
+  <button id="home" class="ghost" type="button">🏠 Home</button>
+  <button id="setHome" class="ghost" type="button" disabled>Set as home</button>
+  <button id="sync" type="button">⟳ Sync</button>
+</div>
+<div id="status" role="status"></div>
+<section class="card" id="head" hidden></section>
+<div class="tabs">
+  <button id="tabH" type="button">Hourly</button>
+  <button id="tabD" type="button" class="ghost">10 Day</button>
+</div>
+<section class="card" id="hourly"><div class="sub">No data yet.</div></section>
+<section class="card" id="daily" hidden><div class="sub">No data yet.</div></section>
+<div class="sub">Forecast: <a href="https://www.weather.gov/">National Weather Service</a>. Days beyond its range: <a href="https://open-meteo.com/">Open-Meteo</a>. Search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. US locations only.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let place=null, seq=0;
+const homeStore={get(){try{return JSON.parse(localStorage.getItem("nws-home"))}catch(e){return null}},
+  set(v){try{localStorage.setItem("nws-home",JSON.stringify(v));return true}catch(e){return false}}};
+let shown=null;
+const store={get(){try{return JSON.parse(localStorage.getItem("nws-place"))}catch(e){return null}},
+  set(v){try{localStorage.setItem("nws-place",JSON.stringify(v))}catch(e){}}};
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
+function status(msg,err){$("status").textContent=msg;$("status").className=err?"err":""}
+function icon(text,day){const t=(text||"").toLowerCase();
+  if(/thunder/.test(t))return"⛈️"; if(/snow|flurr|blizzard/.test(t))return"🌨️"; if(/sleet|freez|ice/.test(t))return"🧊";
+  if(/rain|shower|drizzle/.test(t))return"🌧️"; if(/fog|haze|smoke/.test(t))return"🌫️";
+  if(/partly|mostly sunny|mostly clear/.test(t))return day?"🌤️":"☁️"; if(/cloud|overcast/.test(t))return"☁️";
+  if(/sunny|clear/.test(t))return day?"☀️":"🌙"; return"🌡️";}
+function codeText(c){if(c===0)return"Clear";if(c<=2)return"Partly cloudy";if(c===3)return"Cloudy";if(c<=48)return"Fog";
+  if(c<=55)return"Drizzle";if(c<=57)return"Freezing drizzle";if(c<=65)return"Rain";if(c<=67)return"Freezing rain";
+  if(c<=77)return"Snow";if(c<=82)return"Rain showers";if(c<=86)return"Snow showers";return"Thunderstorms";}
+async function get(url){
+  const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(20000)});
+  if(!r.ok){const e=new Error(new URL(url).hostname+" returned "+r.status);e.status=r.status;throw e}
+  return r.json();
+}
+async function geocode(q){
+  const zip=/^\d{5}$/.test(q);
+  const base="https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=us&limit=5&";
+  let res=await get(base+(zip?"postalcode="+q:"q="+encodeURIComponent(q)));
+  const z=q.match(/\b\d{5}\b(?!.*\b\d{5}\b)/);
+  if(!res.length&&!zip&&z)res=await get(base+"postalcode="+z[0]);
+  return res.map(r=>({query:q,lat:(+r.lat).toFixed(4),lon:(+r.lon).toFixed(4),label:r.display_name}));
+}
+function busy(b){$("sync").disabled=b;$("sync").textContent=b?"Syncing…":"⟳ Sync"}
+function clearData(){$("head").hidden=true;for(const id of["hourly","daily"])$(id).replaceChildren(el("div","sub","No data yet."))}
+function row(label,ic,phrase,details,temp,low,wet){
+  const r=el("div","row");r.append(el("div","",label),el("div","ico",ic));
+  const mid=el("div");mid.append(el("div","",phrase));
+  const d=el("div","sub");d.append(el("span","wet","💧"+(wet==null?0:wet)+"%"),document.createTextNode(details?" · "+details:""));mid.append(d);
+  const t=el("div","t",temp);if(low)t.append(el("span","lo"," / "+low));
+  r.append(mid,t);return r;
+}
+const dayName=iso=>new Date(iso.slice(0,10)+"T12:00:00").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"}).replace(",","");
+const hourName=iso=>{const h=+iso.slice(11,13);return(h%12||12)+(h<12?" AM":" PM")};
+const deg=v=>v==null?"":Math.round(v)+"°";
+
+function renderHourly(periods){
+  const now=Date.now(),list=periods.filter(p=>Date.parse(p.endTime)>now).slice(0,48);
+  if(!list.length)throw new Error("NWS returned no current hours");
+  const rows=[];let last="";
+  for(const p of list){const d=dayName(p.startTime);if(d!==last){rows.push(el("div","sub dayhead",d));last=d}
+    rows.push(row(hourName(p.startTime),icon(p.shortForecast,p.isDaytime),p.shortForecast,p.windDirection+" "+p.windSpeed,deg(p.temperature),"",p.probabilityOfPrecipitation&&p.probabilityOfPrecipitation.value))}
+  $("hourly").replaceChildren(...rows);
+  const f=list[0],head=$("head");head.replaceChildren(el("h1","",place.label));
+  const n=el("div","now");n.append(el("div","big",deg(f.temperature)),el("div","ico",icon(f.shortForecast,f.isDaytime)));
+  const x=el("div");x.append(el("div","",f.shortForecast),el("div","sub",hourName(f.startTime)+" forecast"));
+  n.append(x);head.append(n);head.hidden=false;
+}
+function renderDaily(periods,om){
+  const days=new Map();
+  for(const p of periods){const k=p.startTime.slice(0,10),d=days.get(k)||{};
+    // an after-midnight "Overnight" period belongs to the previous evening
+    if(!p.isDaytime&&+p.startTime.slice(11,13)<6)continue;
+    d[p.isDaytime?"day":"night"]=p;days.set(k,d)}
+  const pop=p=>p&&p.probabilityOfPrecipitation?p.probabilityOfPrecipitation.value||0:0;
+  const rows=[...days].slice(0,10).map(([k,d])=>{const m=d.day||d.night;
+    return row(dayName(k),icon(m.shortForecast,m.isDaytime),m.shortForecast,d.day&&d.night?"night "+pop(d.night)+"%":d.day?"":"tonight",
+      d.day?deg(d.day.temperature):"—",d.night?deg(d.night.temperature):"",Math.max(pop(d.day),pop(d.night)))});
+  const lastDay=[...days.keys()].pop();
+  if(om&&om.daily){const o=om.daily;
+    o.time.forEach((k,i)=>{if(k>lastDay&&rows.length<10){const t=codeText(o.weather_code[i]);
+      rows.push(row(dayName(k),icon(t,true),t,"Open-Meteo",deg(o.temperature_2m_max[i]),deg(o.temperature_2m_min[i]),o.precipitation_probability_max[i]))}})}
+  if(!om)rows.push(el("div","sub","Extended days are unavailable right now."));
+  $("daily").replaceChildren(...rows);
+}
+async function load(next){
+  const mine=++seq,target=next||place;
+  if(!place||target.query!==place.query||target.lat!==place.lat){clearData();shown=null;$("setHome").disabled=true}
+  place=target;busy(true);status("Getting the latest forecast…");
+  try{
+    if(!target.lat){const m=await geocode(target.query);if(mine!==seq)return;
+      if(!m.length){status("No match found. Try a ZIP code.",true);return}
+      target.lat=m[0].lat;target.lon=m[0].lon}
+    const pt=await get("https://api.weather.gov/points/"+target.lat+","+target.lon);
+    const [h,d,om]=await Promise.all([get(pt.properties.forecastHourly),get(pt.properties.forecast),
+      get("https://api.open-meteo.com/v1/forecast?latitude="+target.lat+"&longitude="+target.lon+"&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=auto&forecast_days=10").catch(()=>null)]);
+    if(mine!==seq)return;
+    renderHourly(h.properties.periods);renderDaily(d.properties.periods,om);store.set(target);
+    shown={...target};$("setHome").disabled=false;
+    if(!homeStore.get())homeStore.set(shown);
+    const u=h.properties.updateTime||h.properties.generatedAt;
+    status("Synced "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(u?" · NWS updated "+new Date(u).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""));
+  }catch(e){if(mine!==seq)return;status("Couldn't load: "+e.message+". Tap Sync to try again.",true)}
+  finally{if(mine===seq)busy(false)}
+}
+$("search").addEventListener("submit",async ev=>{
+  ev.preventDefault();const q=$("q").value.trim();if(!q)return;
+  $("q").blur();$("matches").replaceChildren();status("Searching…");
+  try{const m=await geocode(q);
+    if(!m.length){status("No match found. Try a ZIP code.",true);return}
+    const pick=r=>{$("matches").replaceChildren();load(r)};
+    if(m.length===1)return pick(m[0]);
+    status("Pick a location:");
+    for(const r of m){const b=el("button","ghost",r.label);b.type="button";b.onclick=()=>pick(r);$("matches").append(b)}
+  }catch(e){status("Search failed: "+e.message,true)}
+});
+function askHome(){status("Enter your home ZIP above and tap Search. It's saved in this browser.");$("q").focus()}
+$("home").onclick=()=>{$("q").value="";$("matches").replaceChildren();const h=homeStore.get();if(h)load({...h});else askHome()};
+$("setHome").onclick=()=>{if(shown)status(homeStore.set(shown)?"Saved as home.":"This browser won't let the app save a home.",false)};
+$("sync").onclick=()=>load();
+function tab(h){$("hourly").hidden=!h;$("daily").hidden=h;$("tabH").className=h?"":"ghost";$("tabD").className=h?"ghost":""}
+$("tabH").onclick=()=>tab(true);$("tabD").onclick=()=>tab(false);
+const start=store.get()||homeStore.get();
+if(start)load(start);else askHome();
+</script>
+</body>
+</html>
