@@ -47,6 +47,13 @@ a{color:var(--accent)}
 .bars{display:flex;align-items:flex-end;gap:4px;height:44px;margin-top:8px}
 .bars span{flex:1;background:var(--wet);border-radius:3px 3px 0 0}
 .axis{display:flex;justify-content:space-between}
+.tap{cursor:pointer}
+.tap.open{border-bottom:0}
+.detail{padding:4px 0 12px;border-bottom:1px solid var(--line)}
+.detail .stats{margin-top:4px;padding-top:8px;border-top:0}
+.hrs{margin-top:4px}
+.hr{display:grid;grid-template-columns:54px 30px 44px 56px 1fr;gap:6px;align-items:center;padding:5px 0;font-size:.92rem;font-variant-numeric:tabular-nums}
+.dayhead{margin-top:10px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -99,7 +106,7 @@ function forecastUrl(lat,lon){
     current:"temperature_2m,apparent_temperature,dew_point_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
     minutely_15:"precipitation",forecast_minutely_15:16,precipitation_unit:"inch",
     hourly:"temperature_2m,apparent_temperature,dew_point_2m,weather_code,is_day,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-    daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,sunrise,sunset,uv_index_max",
+    daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,sunrise,sunset,uv_index_max,precipitation_sum,snowfall_sum,daylight_duration",
     temperature_unit:"fahrenheit",wind_speed_unit:"mph",timezone:"auto",forecast_days:10});
 }
 async function get(url,tries=1){
@@ -191,11 +198,41 @@ function renderHourly(h,nowTime,air){
     rows.push(row(hourName(time),icon(t,h.is_day[i]),t,info,deg(h.temperature_2m[i]),"",h.precipitation_probability[i]))});
   $("hourly").replaceChildren(...rows);
 }
-function renderDaily(o){
-  $("daily").replaceChildren(...o.time.map((k,i)=>{const t=codeText(o.weather_code[i]),w=windText(o.wind_direction_10m_dominant[i],o.wind_speed_10m_max[i]);
+function dayDetail(o,i,h){
+  const box=el("div","detail"),k=o.time[i],g=el("div","stats");
+  const hrs=n=>Math.floor(n/3600)+" h "+Math.round(n%3600/60)+" m";
+  const liq=o.precipitation_sum&&o.precipitation_sum[i],snow=o.snowfall_sum&&o.snowfall_sum[i];
+  g.append(stat("High / low",deg(o.temperature_2m_max[i])+" / "+deg(o.temperature_2m_min[i])),
+    stat("Precip chance",(o.precipitation_probability_max[i]||0)+"%"),
+    stat("Expected precip",liq==null?"—":(liq<0.01?"<0.01":liq.toFixed(2))+" in"),
+    stat("Snow",snow==null?"—":(snow<0.05?"None":snow.toFixed(1)+" in")),
+    stat("Wind / gusts",mph(o.wind_speed_10m_max[i])+" / "+mph(o.wind_gusts_10m_max[i])),
+    stat("UV max",uvText(o.uv_index_max[i])),
+    stat("Sunrise",clock(o.sunrise[i])),stat("Sunset",clock(o.sunset[i])),
+    stat("Daylight",o.daylight_duration?hrs(o.daylight_duration[i]):"—"));
+  box.append(g);
+  const list=el("div","hrs");
+  h.time.forEach((t,n)=>{if(t.slice(0,10)!==k)return;
+    const r=el("div","hr"),c=codeText(h.weather_code[n]),gust=h.wind_gusts_10m[n];
+    r.append(el("span","",hourName(t)),el("span","",icon(c,h.is_day[n])),el("span","",deg(h.temperature_2m[n])),
+      el("span","wet","💧"+(h.precipitation_probability[n]||0)+"%"),
+      el("span","sub",windText(h.wind_direction_10m[n],h.wind_speed_10m[n])+(gust==null?"":" g"+Math.round(gust))));
+    list.append(r)});
+  if(list.children.length)box.append(el("div","sub dayhead","Hour by hour"),list);
+  return box;
+}
+function renderDaily(o,h){
+  const out=[];
+  o.time.forEach((k,i)=>{const t=codeText(o.weather_code[i]),w=windText(o.wind_direction_10m_dominant[i],o.wind_speed_10m_max[i]);
     const g=o.wind_gusts_10m_max[i];
     const info=[w&&"Up to "+w,g==null?"":"Gusts "+Math.round(g),"UV "+uvText(o.uv_index_max[i]),"☀ "+clock(o.sunrise[i])+" – "+clock(o.sunset[i])].filter(Boolean).join(" · ");
-    return row(dayName(k),icon(t,true),t,info,deg(o.temperature_2m_max[i]),deg(o.temperature_2m_min[i]),o.precipitation_probability_max[i])}));
+    const r=row(dayName(k),icon(t,true),t,info,deg(o.temperature_2m_max[i]),deg(o.temperature_2m_min[i]),o.precipitation_probability_max[i]);
+    let d=null;r.tabIndex=0;r.setAttribute("role","button");r.setAttribute("aria-expanded","false");r.classList.add("tap");
+    const toggle=()=>{if(d){d.remove();d=null;r.setAttribute("aria-expanded","false");r.classList.remove("open");return}
+      d=dayDetail(o,i,h);r.after(d);r.setAttribute("aria-expanded","true");r.classList.add("open")};
+    r.onclick=toggle;r.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle()}};
+    out.push(r)});
+  $("daily").replaceChildren(...out);
 }
 async function load(next){
   const mine=++seq,target=next||place;
@@ -207,7 +244,7 @@ async function load(next){
       target.lat=m[0].lat;target.lon=m[0].lon}
     const f=await get(forecastUrl(target.lat,target.lon),2);
     if(mine!==seq)return;
-    renderNow(f,null);renderHourly(f.hourly,f.current.time,null);renderDaily(f.daily);store.set(target);
+    renderNow(f,null);renderHourly(f.hourly,f.current.time,null);renderDaily(f.daily,f.hourly);store.set(target);
     // air quality is a bonus: fill it in afterwards so a slow answer never blocks the forecast
     get(airUrl(target.lat,target.lon),2).then(air=>{if(mine===seq){renderNow(f,air);renderHourly(f.hourly,f.current.time,air)}}).catch(()=>{});
     shown={...target};$("setHome").disabled=false;
