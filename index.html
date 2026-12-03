@@ -102,10 +102,19 @@ function forecastUrl(lat,lon){
     daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,sunrise,sunset,uv_index_max",
     temperature_unit:"fahrenheit",wind_speed_unit:"mph",timezone:"auto",forecast_days:10});
 }
-async function get(url){
-  const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(20000)});
-  if(!r.ok){const e=new Error(new URL(url).hostname+" returned "+r.status);e.status=r.status;throw e}
-  return r.json();
+async function get(url,tries=1){
+  const host=new URL(url).hostname;
+  for(let n=1;;n++){
+    try{
+      const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(25000)});
+      if(!r.ok){const e=new Error(host+" returned "+r.status);e.status=r.status;throw e}
+      return await r.json();
+    }catch(e){
+      if(n<tries&&!(e.status>=400&&e.status<500))continue;
+      if(e.status)throw e;
+      throw new Error(host+(e.name==="TimeoutError"?" took too long to answer":" could not be reached"));
+    }
+  }
 }
 async function geocode(q){
   const zip=/^\d{5}$/.test(q);
@@ -196,9 +205,11 @@ async function load(next){
     if(!target.lat){const m=await geocode(target.query);if(mine!==seq)return;
       if(!m.length){status("No match found. Try a ZIP code.",true);return}
       target.lat=m[0].lat;target.lon=m[0].lon}
-    const [f,air]=await Promise.all([get(forecastUrl(target.lat,target.lon)),get(airUrl(target.lat,target.lon)).catch(()=>null)]);
+    const f=await get(forecastUrl(target.lat,target.lon),2);
     if(mine!==seq)return;
-    renderNow(f,air);renderHourly(f.hourly,f.current.time,air);renderDaily(f.daily);store.set(target);
+    renderNow(f,null);renderHourly(f.hourly,f.current.time,null);renderDaily(f.daily);store.set(target);
+    // air quality is a bonus: fill it in afterwards so a slow answer never blocks the forecast
+    get(airUrl(target.lat,target.lon),2).then(air=>{if(mine===seq){renderNow(f,air);renderHourly(f.hourly,f.current.time,air)}}).catch(()=>{});
     shown={...target};$("setHome").disabled=false;
     if(!homeStore.get())homeStore.set(shown);
     status("Synced "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}));
