@@ -42,11 +42,6 @@ a{color:var(--accent)}
 #status{font-size:.9rem;color:var(--muted);margin:0 2px 10px;min-height:1.2em}
 #status.err{color:var(--err)}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
-.aqi{margin-top:10px;font-weight:600}
-.rain{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.bars{display:flex;align-items:flex-end;gap:4px;height:44px;margin-top:8px}
-.bars span{flex:1;background:var(--wet);border-radius:3px 3px 0 0}
-.axis{display:flex;justify-content:space-between}
 .tap{cursor:pointer}
 .tap.open{border-bottom:0}
 .detail{padding:4px 0 12px;border-bottom:1px solid var(--line)}
@@ -73,11 +68,11 @@ a{color:var(--accent)}
 <section class="card" id="head" hidden></section>
 <div class="tabs">
   <button id="tabH" type="button">Hourly</button>
-  <button id="tabD" type="button" class="ghost">10 Day</button>
+  <button id="tabD" type="button" class="ghost">7 Day</button>
 </div>
 <section class="card" id="hourly"><div class="sub">No data yet.</div></section>
 <section class="card" id="daily" hidden><div class="sub">No data yet.</div></section>
-<div class="sub">Forecast and current conditions: <a href="https://www.weather.gov/">NOAA National Weather Service</a>. Days beyond the NWS forecast, 2-hour rain, UV, sunrise and sunset: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>. Air quality: <a href="https://open-meteo.com/en/docs/air-quality-api">CAMS via Open-Meteo</a>, a coarse regional estimate. Search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. US locations only.</div>
+<div class="sub">All weather data: <a href="https://www.weather.gov/">NOAA National Weather Service</a>. Sunrise and sunset are calculated with NOAA's solar equations. Address search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. US locations only.</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -94,21 +89,8 @@ function icon(text,day){const t=(text||"").toLowerCase();
   if(/rain|shower|drizzle/.test(t))return"🌧️"; if(/fog|haze|smoke/.test(t))return"🌫️";
   if(/partly|mostly sunny|mostly clear/.test(t))return day?"🌤️":"☁️"; if(/cloud|overcast/.test(t))return"☁️";
   if(/sunny|clear/.test(t))return day?"☀️":"🌙"; return"🌡️";}
-function codeText(c){if(c===0)return"Clear";if(c===1)return"Mostly clear";if(c===2)return"Partly cloudy";if(c===3)return"Cloudy";
-  if(c===45||c===48)return"Fog";if(c>=51&&c<=55)return"Drizzle";if(c===56||c===57)return"Freezing drizzle";
-  if(c>=61&&c<=65)return["Light rain","Rain","Heavy rain"][(c-61)/2|0];if(c===66||c===67)return"Freezing rain";
-  if(c>=71&&c<=77)return"Snow";if(c>=80&&c<=82)return"Rain showers";if(c===85||c===86)return"Snow showers";
-  if(c>=95)return"Thunderstorms";return"Unknown";}
 const compass=d=>d==null?"":["N","NE","E","SE","S","SW","W","NW"][Math.round(d/45)%8];
 const windText=(dir,speed)=>speed==null?"":(compass(dir)+" "+Math.round(speed)+" mph").trim();
-function forecastUrl(lat,lon){
-  return"https://api.open-meteo.com/v1/forecast?"+new URLSearchParams({latitude:lat,longitude:lon,
-    current:"temperature_2m,apparent_temperature,dew_point_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-    minutely_15:"precipitation",forecast_minutely_15:16,precipitation_unit:"inch",
-    hourly:"temperature_2m,apparent_temperature,dew_point_2m,weather_code,is_day,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-    daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,sunrise,sunset,uv_index_max,precipitation_sum,snowfall_sum,daylight_duration",
-    temperature_unit:"fahrenheit",wind_speed_unit:"mph",timezone:"auto",forecast_days:10});
-}
 async function get(url,tries=1){
   const host=new URL(url).hostname;
   for(let n=1;;n++){
@@ -141,6 +123,17 @@ function byHour(layer,tz,split){
   }
   return out;
 }
+// sunrise, sunset and day length from NOAA's solar equations
+function sun(date,lat,lon,tz){
+  const r=Math.PI/180,t0=Date.parse(date+"T00:00:00Z");
+  const g=2*Math.PI/365*((t0-Date.UTC(+date.slice(0,4),0,1))/864e5+0.5);
+  const eq=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g));
+  const dec=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g);
+  const c=Math.cos(90.833*r)/(Math.cos(lat*r)*Math.cos(dec))-Math.tan(lat*r)*Math.tan(dec);
+  if(c<-1||c>1)return{sunrise:null,sunset:null,daylight:null};
+  const ha=Math.acos(c)/r, at=min=>localIso(t0+Math.round(min)*6e4,tz);
+  return{sunrise:at(720-4*(lon+ha)-eq),sunset:at(720-4*(lon-ha)-eq),daylight:ha*480};
+}
 function miles(aLat,aLon,bLat,bLon){const r=Math.PI/180,x=(bLon-aLon)*r*Math.cos((aLat+bLat)/2*r),y=(bLat-aLat)*r;return Math.hypot(x,y)*3958.8}
 // latest reading from a nearby station that has reported in the last 90 minutes
 async function observe(url,lat,lon){
@@ -156,50 +149,34 @@ async function observe(url,lat,lon){
   return null;
 }
 async function fetchWeather(lat,lon){
-  const om=get(forecastUrl(lat,lon),2).catch(()=>null);
   const pt=(await get(NWS+"points/"+(+lat)+","+(+lon),2)).properties, tz=pt.timeZone;
-  const [h,d,grid,obs,o]=await Promise.all([get(pt.forecastHourly,2),get(pt.forecast,2),
-    get(pt.forecastGridData,2).catch(()=>null),observe(pt.observationStations,lat,lon).catch(()=>null),om]);
+  const [h,d,grid,obs]=await Promise.all([get(pt.forecastHourly,2),get(pt.forecast,2),
+    get(pt.forecastGridData,2).catch(()=>null),observe(pt.observationStations,lat,lon).catch(()=>null)]);
   const g=grid?grid.properties:{};
   const feels=byHour(g.apparentTemperature,tz),gust=byHour(g.windGust,tz),
     rain=byHour(g.quantitativePrecipitation,tz,true),snow=byHour(g.snowfallAmount,tz,true);
   const now=localIso(Date.now(),tz);
-  // one list of hours: NWS first, Open-Meteo only after the NWS hours run out
   const hours=h.properties.periods.map(p=>{const k=p.startTime.slice(0,13);return{time:p.startTime.slice(0,16),
     text:p.shortForecast,day:p.isDaytime,temp:p.temperature,feels:cToF(feels.get(k)),dew:toF(p.dewpoint),
     pop:p.probabilityOfPrecipitation&&p.probabilityOfPrecipitation.value,
     wind:((p.windDirection||"")+" "+(p.windSpeed||"")).trim(),gust:kmhToMph(gust.get(k))}});
-  const lastHour=hours.length?hours[hours.length-1].time:"";
-  if(o){const x=o.hourly;x.time.forEach((t,i)=>{if(t<=lastHour)return;
-    hours.push({time:t,text:codeText(x.weather_code[i]),day:x.is_day[i],temp:x.temperature_2m[i],feels:x.apparent_temperature[i],
-      dew:x.dew_point_2m[i],pop:x.precipitation_probability[i],wind:windText(x.wind_direction_10m[i],x.wind_speed_10m[i]),gust:x.wind_gusts_10m[i]})})}
-  return{tz,now,hours,days:buildDays(d.properties.periods,o,{gust,rain,snow}),obs,om:o,updated:h.properties.updateTime};
+  return{tz,now,hours,days:buildDays(d.properties.periods,{gust,rain,snow},+lat,+lon,tz),obs,updated:h.properties.updateTime};
 }
-function buildDays(periods,om,g){
+function buildDays(periods,g,lat,lon,tz){
   const map=new Map();
   for(const p of periods){const k=p.startTime.slice(0,10),e=map.get(k)||map.set(k,{date:k}).get(k);
     if(p.isDaytime)e.d=p;
     else if(+p.startTime.slice(11,13)>=12)e.n=p;
     else e.early=p;}
-  const o=om&&om.daily, dates=[...new Set([...map.keys(),...(o?o.time:[])])].sort().filter(k=>k>=periods[0].startTime.slice(0,10)).slice(0,10);
   // a daily total is only shown when the NWS data reaches the end of that day
   const total=(m,k)=>{if(!m.has(k+"T23"))return null;let s=0;for(const [t,v] of m)if(t.startsWith(k))s+=v||0;return s/25.4};
   const peak=(m,k)=>{let x=null;for(const [t,v] of m)if(t.startsWith(k)&&v!=null)x=Math.max(x||0,v);return x};
-  return dates.map(k=>{
-    const e=map.get(k)||{},i=o?o.time.indexOf(k):-1,om1=n=>i<0?null:o[n][i];
-    const main=e.d||e.n||e.early, nws=!!main;
+  return[...map.keys()].sort().map(k=>{
+    const e=map.get(k),main=e.d||e.n||e.early;
     const pops=[e.d,e.n,e.early].filter(Boolean).map(p=>(p.probabilityOfPrecipitation&&p.probabilityOfPrecipitation.value)||0);
-    const liq=nws?total(g.rain,k):null, snw=nws?total(g.snow,k):null, gp=nws?peak(g.gust,k):null;
-    return{date:k,nws,
-      text:nws?main.shortForecast:codeText(om1("weather_code")),
-      high:nws?(e.d?e.d.temperature:null):om1("temperature_2m_max"),
-      low:nws?(e.n?e.n.temperature:null):om1("temperature_2m_min"),
-      pop:nws?Math.max(0,...pops):om1("precipitation_probability_max"),
-      wind:nws?((main.windDirection||"")+" "+(main.windSpeed||"")).trim():windText(om1("wind_direction_10m_dominant"),om1("wind_speed_10m_max")),
-      gust:gp!=null?kmhToMph(gp):om1("wind_gusts_10m_max"),
-      liquid:liq!=null?liq:om1("precipitation_sum"),
-      snow:snw!=null?snw:om1("snowfall_sum"),
-      uv:om1("uv_index_max"),sunrise:om1("sunrise"),sunset:om1("sunset"),daylight:om1("daylight_duration"),
+    return{date:k,text:main.shortForecast,high:e.d?e.d.temperature:null,low:e.n?e.n.temperature:null,pop:Math.max(0,...pops),
+      wind:((main.windDirection||"")+" "+(main.windSpeed||"")).trim(),gust:kmhToMph(peak(g.gust,k)),
+      liquid:total(g.rain,k),snow:total(g.snow,k),...sun(k,lat,lon,tz),
       words:[e.early,e.d,e.n].filter(Boolean).map(p=>[p.name,p.detailedForecast])};
   });
 }
@@ -224,34 +201,11 @@ const dayName=iso=>new Date(iso.slice(0,10)+"T12:00:00").toLocaleDateString("en-
 const hourName=iso=>{const h=+iso.slice(11,13);return(h%12||12)+(h<12?" AM":" PM")};
 const deg=v=>v==null?"":Math.round(v)+"°";
 
-function airUrl(lat,lon){
-  return"https://air-quality-api.open-meteo.com/v1/air-quality?"+new URLSearchParams({latitude:lat,longitude:lon,
-    current:"us_aqi,pm2_5",hourly:"us_aqi",timezone:"auto",forecast_days:3});
-}
-const aqiLevel=v=>v<=50?["Good","🟢"]:v<=100?["Moderate","🟡"]:v<=150?["Unhealthy for sensitive groups","🟠"]:v<=200?["Unhealthy","🔴"]:v<=300?["Very unhealthy","🟣"]:["Hazardous","🟤"];
 const clock=iso=>{if(!iso)return"—";const h=+iso.slice(11,13);return(h%12||12)+":"+iso.slice(14,16)+(h<12?" AM":" PM")};
-const uvText=v=>v==null?"—":Math.round(v)+" "+(v<2.5?"Low":v<5.5?"Moderate":v<7.5?"High":v<10.5?"Very high":"Extreme");
+const hrs=n=>{if(!n)return"—";const m=Math.round(n/60);return Math.floor(m/60)+" h "+m%60+" m"};
 const mph=v=>v==null?"—":Math.round(v)+" mph";
 function stat(label,value){const n=el("div","stat");n.append(el("div","sub",label),el("div","",value));return n}
-function rainCard(m,nowTime){
-  const box=el("div","rain");box.append(el("div","sub","Next 2 hours"));
-  const i=m?m.time.findIndex(t=>t>nowTime):-1;
-  const vals=i<0?[]:m.precipitation.slice(i,i+8),times=i<0?[]:m.time.slice(i,i+8);
-  if(vals.length<8||vals.some(v=>v==null)){box.append(el("div","","15-minute precipitation is unavailable."));return box}
-  // each value is the total for the 15 minutes ending at its timestamp
-  const startOf=k=>k?times[k-1]:nowTime, wet=vals.map(v=>v>0), first=wet.indexOf(true);
-  let msg="No rain or snow expected.";
-  if(first===0){const dry=wet.indexOf(false);msg=dry<0?"Wet for the next 2 hours.":"Wet now, easing around "+clock(startOf(dry))+"."}
-  else if(first>0)msg="Precipitation starting around "+clock(startOf(first))+".";
-  if(first>=0){const sum=vals.reduce((a,b)=>a+b,0);msg+=" Total "+(sum<0.01?"under 0.01":sum.toFixed(2))+" in."}
-  box.append(el("div","",msg));
-  if(first>=0){const bars=el("div","bars"),max=Math.max(0.05,...vals);
-    for(const v of vals){const b=el("span");b.style.height=(v?Math.max(8,v/max*100):3)+"%";bars.append(b)}
-    const axis=el("div","axis sub");axis.append(el("span","",clock(nowTime)),el("span","",clock(times[7])));
-    box.append(bars,axis)}
-  return box;
-}
-function renderNow(w,air){
+function renderNow(w){
   const day=w.days.find(d=>d.date===w.now.slice(0,10))||{};
   const hr=w.hours.find(h=>h.time.slice(0,13)>=w.now.slice(0,13))||w.hours[0], o=w.obs;
   const t=(o&&o.textDescription)||hr.text, temp=o?toF(o.temperature):hr.temp;
@@ -262,38 +216,32 @@ function renderNow(w,air){
   const x=el("div");x.append(el("div","",t),el("div","sub",["Feels like "+(deg(felt)||"—"),wind].filter(Boolean).join(" · ")));
   n.append(x);head.append(n);
   head.append(el("div","sub",o?"Measured "+new Date(o.timestamp).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",timeZone:w.tz})+" at "+o.name+", "+o.miles.toFixed(0)+" mi away":"No recent station reading. Showing the NWS forecast for this hour."));
-  const a=air&&air.current,aqi=a&&a.us_aqi;
   const g=el("div","stats");
-  g.append(stat("Dew point",deg(o?toF(o.dewpoint)??hr.dew:hr.dew)||"—"),stat("Gusts",mph(o?toMph(o.windGust)??hr.gust:hr.gust)),stat("UV max today",uvText(day.uv)),
-    stat("Sunrise",clock(day.sunrise)),stat("Sunset",clock(day.sunset)),stat("PM2.5 (smoke)",a&&a.pm2_5!=null?Math.round(a.pm2_5)+" µg/m³":"—"));
-  head.append(g,el("div","aqi",aqi==null?"Air quality is unavailable right now.":aqiLevel(aqi)[1]+" Air quality "+Math.round(aqi)+" · "+aqiLevel(aqi)[0]),rainCard(w.om&&w.om.minutely_15,w.om?w.om.current.time:w.now));
+  g.append(stat("Dew point",deg(o?toF(o.dewpoint)??hr.dew:hr.dew)||"—"),stat("Gusts",mph(o?toMph(o.windGust)??hr.gust:hr.gust)),stat("Sunrise",clock(day.sunrise)),stat("Sunset",clock(day.sunset)),stat("Daylight",hrs(day.daylight)));
+  head.append(g);
   head.hidden=false;
 }
-function renderHourly(w,air){
-  const aq=new Map(air&&air.hourly?air.hourly.time.map((t,i)=>[t,air.hourly.us_aqi[i]]):[]);
+function renderHourly(w){
   // times are local to the forecast location, so compare them as text
   const list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
   if(!list.length)throw new Error("The weather service returned no current hours");
   const rows=[];let last="";
   for(const h of list){const d=dayName(h.time);
     if(d!==last){rows.push(el("div","sub dayhead",d));last=d}
-    const q=aq.get(h.time);
-    const info=[h.feels!=null&&"Feels "+deg(h.feels),"Dew "+(deg(h.dew)||"—"),h.wind,h.gust==null?"":"Gusts "+Math.round(h.gust),q==null?"":"AQI "+Math.round(q)].filter(Boolean).join(" · ");
+    const info=[h.feels!=null&&"Feels "+deg(h.feels),"Dew "+(deg(h.dew)||"—"),h.wind,h.gust==null?"":"Gusts "+Math.round(h.gust)].filter(Boolean).join(" · ");
     rows.push(row(hourName(h.time),icon(h.text,h.day),h.text,info,deg(h.temp),"",h.pop))}
   $("hourly").replaceChildren(...rows);
 }
 function dayDetail(d,hours){
   const box=el("div","detail"),g=el("div","stats");
-  const hrs=n=>Math.floor(n/3600)+" h "+Math.round(n%3600/60)+" m";
   for(const [name,text] of d.words){const p=el("div","");p.append(el("strong","",name+": "),document.createTextNode(text));box.append(p)}
   g.append(stat("High / low",(deg(d.high)||"—")+" / "+(deg(d.low)||"—")),
     stat("Precip chance",(d.pop||0)+"%"),
     stat("Expected precip",d.liquid==null?"—":(d.liquid<0.01?"<0.01":d.liquid.toFixed(2))+" in"),
     stat("Snow",d.snow==null?"—":(d.snow<0.05?"None":d.snow.toFixed(1)+" in")),
     stat("Wind",d.wind||"—"),stat("Gusts",mph(d.gust)),
-    stat("UV max",uvText(d.uv)),
     stat("Sunrise",clock(d.sunrise)),stat("Sunset",clock(d.sunset)),
-    stat("Daylight",d.daylight?hrs(d.daylight):"—"));
+    stat("Daylight",hrs(d.daylight)));
   box.append(g);
   const list=el("div","hrs");
   for(const h of hours){if(h.time.slice(0,10)!==d.date)continue;
@@ -308,7 +256,7 @@ function dayDetail(d,hours){
 function renderDaily(w){
   const out=[];
   for(const day of w.days){
-    const info=[!day.nws&&"Open-Meteo estimate",day.wind,day.gust==null?"":"Gusts "+Math.round(day.gust),"UV "+uvText(day.uv),"☀ "+clock(day.sunrise)+" – "+clock(day.sunset)].filter(Boolean).join(" · ");
+    const info=[day.wind,day.gust==null?"":"Gusts "+Math.round(day.gust),"☀ "+clock(day.sunrise)+" – "+clock(day.sunset)].filter(Boolean).join(" · ");
     const r=row(dayName(day.date),icon(day.text,true),day.text,info,deg(day.high==null?day.low:day.high),day.high==null?"":deg(day.low),day.pop);
     let d=null;r.tabIndex=0;r.setAttribute("role","button");r.setAttribute("aria-expanded","false");r.classList.add("tap");
     const toggle=()=>{if(d){d.remove();d=null;r.setAttribute("aria-expanded","false");r.classList.remove("open");return}
@@ -327,9 +275,7 @@ async function load(next){
       target.lat=m[0].lat;target.lon=m[0].lon}
     const w=await fetchWeather(target.lat,target.lon);
     if(mine!==seq)return;
-    renderNow(w,null);renderHourly(w,null);renderDaily(w);store.set(target);
-    // air quality is a bonus: fill it in afterwards so a slow answer never blocks the forecast
-    get(airUrl(target.lat,target.lon),2).then(air=>{if(mine===seq){renderNow(w,air);renderHourly(w,air)}}).catch(()=>{});
+    renderNow(w);renderHourly(w);renderDaily(w);store.set(target);
     shown={...target};$("setHome").disabled=false;
     if(!homeStore.get())homeStore.set(shown);
     status("Synced "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(w.updated?" · NWS updated "+new Date(w.updated).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""));
