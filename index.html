@@ -39,6 +39,9 @@ h1{font-size:1.15rem;margin:0}
 a{color:var(--accent)}
 .lo{color:var(--muted);font-weight:500}
 .wet{color:var(--wet);font-weight:600}
+.aqi{font-weight:600;margin-bottom:4px}
+#air form{margin:10px 0 8px}
+#air button.ghost{margin-top:10px}
 #status{font-size:.9rem;color:var(--muted);margin:0 2px 10px;min-height:1.2em}
 #status.err{color:var(--err)}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
@@ -66,13 +69,14 @@ a{color:var(--accent)}
 </div>
 <div id="status" role="status"></div>
 <section class="card" id="head" hidden></section>
+<section class="card" id="air" hidden></section>
 <div class="tabs">
   <button id="tabH" type="button">Hourly</button>
   <button id="tabD" type="button" class="ghost">7 Day</button>
 </div>
 <section class="card" id="hourly"><div class="sub">No data yet.</div></section>
 <section class="card" id="daily" hidden><div class="sub">No data yet.</div></section>
-<div class="sub">All weather data: <a href="https://www.weather.gov/">NOAA National Weather Service</a>. Sunrise and sunset are calculated with NOAA's solar equations. Address search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. US locations only.</div>
+<div class="sub">Weather data: <a href="https://www.weather.gov/">NOAA National Weather Service</a>. Air quality: <a href="https://www.airnow.gov/">EPA AirNow</a>. Sunrise and sunset are calculated with NOAA's solar equations. Address search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. US locations only.</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -265,9 +269,41 @@ function renderDaily(w){
     out.push(r)}
   $("daily").replaceChildren(...out);
 }
+// Air quality from EPA AirNow monitors. The key is typed in on the phone and kept there, never in this code.
+const keyStore={get(){try{return localStorage.getItem("airnow-key")||""}catch(e){return""}},
+  set(v){try{v?localStorage.setItem("airnow-key",v):localStorage.removeItem("airnow-key");return true}catch(e){return false}}};
+const aqiLevel=v=>v<=50?["Good","🟢"]:v<=100?["Moderate","🟡"]:v<=150?["Unhealthy for sensitive groups","🟠"]:v<=200?["Unhealthy","🔴"]:v<=300?["Very unhealthy","🟣"]:["Hazardous","🟤"];
+function keyForm(box,msg){
+  const f=el("form"),i=el("input"),b=el("button","","Save");
+  i.type="password";i.placeholder="AirNow API key";i.setAttribute("aria-label","AirNow API key");i.autocomplete="off";b.type="submit";f.append(i,b);
+  f.onsubmit=e=>{e.preventDefault();const v=i.value.trim();if(!v)return;
+    if(!keyStore.set(v)){status("This browser won't let the app save the key.",true);return}
+    if(shown)loadAir(shown,seq)};
+  const a=el("a","","Get a free key from AirNow");a.href="https://docs.airnowapi.org/account/request/";a.target="_blank";a.rel="noopener";
+  const p=el("div","sub");p.append(a);
+  box.replaceChildren(el("div","",msg),f,p);box.hidden=false;
+}
+async function loadAir(target,mine){
+  const box=$("air"),key=keyStore.get();
+  if(!key)return keyForm(box,"Add your free AirNow key to see air quality and smoke.");
+  box.replaceChildren(el("div","sub","Getting air quality…"));box.hidden=false;
+  const change=el("button","ghost","Change key");change.type="button";change.onclick=()=>keyForm(box,"Enter a new AirNow key.");
+  try{
+    const res=await get("https://www.airnowapi.org/aq/observation/current/ziplatlong/?"+new URLSearchParams({format:"application/json",latitude:target.lat,longitude:target.lon,API_KEY:key}),2);
+    if(mine!==seq)return;
+    const list=(Array.isArray(res)?res:[]).filter(o=>o.nowcastAQI!=null&&o.nowcastAQI>=0);
+    if(!list.length){box.replaceChildren(el("div","","AirNow has no current reading near this location."),change);return}
+    const worst=list.reduce((a,b)=>b.nowcastAQI>a.nowcastAQI?b:a),pm=list.find(o=>o.parameterName==="PM2.5");
+    const line=(label,o)=>el("div","aqi",aqiLevel(o.nowcastAQI)[1]+" "+label+" "+Math.round(o.nowcastAQI)+" · "+aqiLevel(o.nowcastAQI)[0]);
+    const nodes=[line("Air quality",worst),pm?line("Smoke / fine particles (PM2.5)",pm):el("div","aqi","No PM2.5 (smoke) reading here right now."),
+      el("div","sub","EPA AirNow, "+(worst.reportingAreaName||"nearest area")+(worst.hourObserved!=null?", "+worst.hourObserved+" observation":"")+". Preliminary data."),change];
+    box.replaceChildren(...nodes);
+  }catch(e){if(mine!==seq)return;
+    box.replaceChildren(el("div","",e.status===401||e.status===403?"AirNow rejected the key. New keys can take a little while to work.":"Air quality is unavailable: "+e.message+"."),change)}
+}
 async function load(next){
   const mine=++seq,target=next||place;
-  if(!place||target.query!==place.query||target.lat!==place.lat){clearData();shown=null;$("setHome").disabled=true}
+  if(!place||target.query!==place.query||target.lat!==place.lat){clearData();$("air").hidden=true;shown=null;$("setHome").disabled=true}
   place=target;busy(true);status("Getting the latest forecast…");
   try{
     if(!target.lat){const m=await geocode(target.query);if(mine!==seq)return;
@@ -276,6 +312,7 @@ async function load(next){
     const w=await fetchWeather(target.lat,target.lon);
     if(mine!==seq)return;
     renderNow(w);renderHourly(w);renderDaily(w);store.set(target);
+    loadAir(target,mine);
     shown={...target};$("setHome").disabled=false;
     if(!homeStore.get())homeStore.set(shown);
     status("Synced "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(w.updated?" · NWS updated "+new Date(w.updated).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""));
