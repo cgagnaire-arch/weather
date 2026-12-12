@@ -52,6 +52,9 @@ a{color:var(--accent)}
 .hrs{margin-top:4px}
 .hr{display:grid;grid-template-columns:54px 30px 44px 56px 1fr;gap:6px;align-items:center;padding:5px 0;font-size:.92rem;font-variant-numeric:tabular-nums}
 .dayhead{margin-top:10px}
+#wear form{flex-direction:column;margin-top:8px}
+#wear .run{margin:6px 0;font-weight:600;white-space:pre-line}
+#wear .links{display:flex;gap:8px;margin-top:10px}
 #wear select{font:inherit;width:100%;margin:8px 0;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
 #wear .item{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 [hidden]{display:none!important}
@@ -272,13 +275,92 @@ function renderDaily(w){
     out.push(r)}
   $("daily").replaceChildren(...out);
 }
+// Training plan and shoes come from the running log sheet, read with a Google sign-in on the phone.
+// The sign-in ID and sheet link are typed in once and kept in this browser, never in this code.
+const local={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
+  set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+let gsi=null,token=null,tokenEnds=0,lastWeather=null,sheetMsg="",setupOpen=false;
+function loadGoogle(){
+  if(window.google&&google.accounts)return Promise.resolve();
+  return gsi||(gsi=new Promise((ok,no)=>{const t=el("script");t.src="https://accounts.google.com/gsi/client";
+    t.onload=ok;t.onerror=()=>{gsi=null;t.remove();no(new Error("Google sign-in could not be loaded"))};document.head.append(t)}));
+}
+function signIn(clientId){
+  if(token&&Date.now()<tokenEnds)return Promise.resolve(token);
+  return new Promise((ok,no)=>{google.accounts.oauth2.initTokenClient({client_id:clientId,
+    scope:"https://www.googleapis.com/auth/spreadsheets.readonly",
+    callback:r=>{if(r.error)return no(new Error(r.error));token=r.access_token;tokenEnds=Date.now()+(r.expires_in-60)*1000;ok(token)},
+    error_callback:e=>no(new Error(e.type==="popup_closed"?"Sign-in window was closed":e.message||"Sign-in failed"))}).requestAccessToken()});
+}
+const serialDate=n=>new Date(Date.UTC(1899,11,30)+n*864e5).toISOString().slice(0,10);
+// turn the sheet ranges into {days:{date:{miles,text}}, shoes:[{name,miles}]}
+function readSheet([g26,g27,maint,ultra]){
+  const days={};
+  const describe=(rows,wk,d)=>{const r=rows.find(x=>new RegExp("^Week "+wk+"(?!\\d)").test(String(x[0]||"")));return r?String(r[d+1]||""):""};
+  for(const [grid,plan,first,last] of [[g26,maint,"2026-01-01","2027-01-03"],[g27,ultra,"2027-01-04","2027-12-31"]])
+    for(const row of grid){
+      if(typeof row[1]!=="number")continue;
+      for(let d=0;d<7;d++){
+        const date=serialDate(row[1]+d);if(date<first||date>last)continue;
+        const miles=+row[3+4*d]||0;
+        let text=miles?describe(plan,row[0],d):"Rest day";
+        // Fridays are Z2 from Dec 11 to Jan 1
+        if(miles&&d===4&&date>="2026-12-11"&&date<="2027-01-01")text="Z2 "+miles+"M";
+        days[date]={miles,text:text||miles+"M run"};
+      }
+    }
+  const gear=(serialNow=>serialNow>="2027-01-04"?g27:g26)(localIso(Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0,10));
+  const shoes=[];let i=gear.findIndex(r=>/^Gear/.test(String(r[0]||"")));
+  if(i>=0)for(i+=2;i<gear.length&&typeof gear[i][0]==="number";i++)
+    shoes.push({name:[gear[i][1],gear[i][3]].filter(Boolean).join(" "),miles:+gear[i][7]||0});
+  return{days,shoes,at:Date.now()};
+}
+async function refreshSheet(){
+  const cfg=local.get("sheet-setup");if(!cfg)return;
+  try{
+    await loadGoogle();const t=await signIn(cfg.client);
+    const q=new URLSearchParams({valueRenderOption:"UNFORMATTED_VALUE"});
+    for(const r of ["'\"26'!A1:AF120","'\"27'!A1:AF120","'Maint Sched v2'!A1:I20","'Centennial 100K'!A1:I34"])q.append("ranges",r);
+    const res=await fetch("https://sheets.googleapis.com/v4/spreadsheets/"+cfg.sheet+"/values:batchGet?"+q,{headers:{Authorization:"Bearer "+t},signal:AbortSignal.timeout(25000)});
+    if(!res.ok){if(res.status===401)token=null;throw new Error("Google Sheets returned "+res.status)}
+    const data=readSheet((await res.json()).valueRanges.map(v=>v.values||[]));
+    if(!Object.keys(data.days).length)throw new Error("No training plan found in that sheet");
+    local.set("sheet-data",data);sheetMsg="";setupOpen=false;
+  }catch(e){sheetMsg="Couldn't read the sheet: "+e.message+"."}
+  if(lastWeather)renderWear(lastWeather);
+}
+function setupForm(){
+  const cfg=local.get("sheet-setup")||{},f=el("form"),a=el("input"),b=el("input"),save=el("button","","Connect");
+  a.placeholder="Google client ID";a.setAttribute("aria-label","Google client ID");a.value=cfg.client||"";
+  b.placeholder="Running Log sheet link";b.setAttribute("aria-label","Running Log sheet link");b.value=cfg.sheet||"";
+  a.autocomplete=b.autocomplete="off";save.type="submit";f.append(a,b,save);
+  f.onsubmit=e=>{e.preventDefault();
+    const client=a.value.trim(),sheet=(b.value.match(/\/d\/([\w-]+)/)||[0,b.value.trim()])[1];
+    if(!client||!sheet)return;
+    if(!local.set("sheet-setup",{client,sheet})){status("This browser won't let the app save that.",true);return}
+    token=null;refreshSheet()};
+  loadGoogle().catch(()=>{});
+  return f;
+}
+function kindOf(run){
+  if(!run||!run.miles)return"rest";
+  if(/race/i.test(run.text))return"race";
+  if(/^\s*(LR|B2B)/.test(run.text))return"long";
+  return/tempo|VO2|steady/i.test(run.text)?"speed":"easy";
+}
+function pickShoe(kind,miles,shoes){
+  if(!shoes.length||kind==="rest")return null;
+  const want=kind==="long"||kind==="race"?/superblast/i:kind==="speed"?/mach/i:miles<=5?/kipride/i:/ghost/i;
+  return shoes.find(x=>want.test(x.name))||shoes.reduce((a,b)=>b.miles<a.miles?b:a);
+}
 // What to wear for a run. Running warms you up, so the body dresses about 15° warmer
 // than it feels outside. Hands get no such bonus: they are set for hands that chill easily.
 const runHour={get(){try{const v=localStorage.getItem("run-hour");return v===null?5:+v}catch(e){return 5}},
   set(v){try{localStorage.setItem("run-hour",v)}catch(e){}}};
-function outfit(h,dark){
-  const feels=h.feels??h.temp, body=feels+15, pop=h.pop||0;
-  const windy=(h.gust||0)>=20, wet=pop>=40||/rain|shower|drizzle|sleet|snow/i.test(h.text);
+function outfit(hours,dark,kind){
+  const feels=Math.min(...hours.map(h=>h.feels??h.temp)), body=feels+(kind==="speed"?20:15);
+  const pop=Math.max(...hours.map(h=>h.pop||0));
+  const windy=hours.some(h=>(h.gust||0)>=20), wet=pop>=40||hours.some(h=>/rain|shower|drizzle|sleet|snow/i.test(h.text));
   const top=body>=75?"Singlet":body>=62?"Short-sleeve tee":body>=50?"Long-sleeve tech top":body>=38?"Long-sleeve base layer and light jacket":"Thermal base layer and insulated jacket";
   const legs=body>=58?"Shorts":body>=45?"Shorts or light tights":body>=33?"Tights":"Thermal tights";
   const hands=feels>55?"Nothing needed":feels>45?"Light gloves":feels>35?"Mittens, not gloves":feels>25?"Liner gloves under mittens, plus hand warmers":"Liners, insulated mittens and hand warmers";
@@ -288,24 +370,51 @@ function outfit(h,dark){
   if((wet||windy)&&feels<=45)extra.push("Waterproof or windproof mitt covers");
   if(dark)extra.push("Headlamp and reflective gear");
   if(feels<=32&&wet)extra.push("Watch for ice");
+  if(kind==="speed"&&feels<=50)extra.push("Extra layer for the warm-up");
+  if(kind==="long"||kind==="race")extra.push("Water and fuel");
   return[["Top",top],["Legs",legs],["Hands",hands],["Head",head],["Also",extra.join(", ")||"Nothing extra"]];
 }
 function renderWear(w){
+  lastWeather=w;
   const box=$("wear"),list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
   if(!list.length){box.hidden=true;return}
+  const data=local.get("sheet-data"),cfg=local.get("sheet-setup");
   const pick=el("select");pick.setAttribute("aria-label","Run start time");
   list.forEach((h,i)=>{const o=el("option","",dayName(h.time)+", "+hourName(h.time));o.value=i;pick.append(o)});
   pick.value=Math.max(0,list.findIndex(h=>+h.time.slice(11,13)===runHour.get()));
   const out=el("div");
-  const show=()=>{const h=list[+pick.value],day=w.days.find(d=>d.date===h.time.slice(0,10))||{};
-    // dark if any part of the run's first hour is before sunrise or after sunset
-    const end=h.time.slice(0,14)+"59";
+  const show=()=>{const i=+pick.value,h=list[i],date=h.time.slice(0,10);
+    const run=data&&data.days[date],kind=run?kindOf(run):"easy";
+    // about 10 minutes a mile; without a plan, look at the first hour
+    const span=list.slice(i,i+Math.max(1,Math.ceil((run?run.miles:0)/6)));
+    const day=w.days.find(d=>d.date===date)||{};
+    const last=span[span.length-1].time,end=last.slice(0,14)+"59";
     const dark=day.sunrise&&day.sunset?h.time<day.sunrise||end>day.sunset:!h.day;
-    const nodes=[el("div","sub",[h.text,deg(h.temp),h.feels!=null&&"feels "+deg(h.feels),"💧"+(h.pop||0)+"%",h.wind].filter(Boolean).join(" · "))];
-    for(const [k,v] of outfit(h,dark)){const r=el("div","item");r.append(el("div","sub",k),el("div","",v));nodes.push(r)}
+    const nodes=[];
+    if(run)nodes.push(el("div","run",run.text));
+    else if(data)nodes.push(el("div","sub","No plan in the sheet for this day."));
+    nodes.push(el("div","sub",[h.text,deg(h.temp),h.feels!=null&&"feels "+deg(h.feels),"💧"+(h.pop||0)+"%",h.wind].filter(Boolean).join(" · ")));
+    const item=(k,v)=>{const r=el("div","item");r.append(el("div","sub",k),el("div","",v));nodes.push(r)};
+    if(kind!=="rest"){
+      const shoe=data&&pickShoe(kind,run?run.miles:0,data.shoes);
+      if(shoe)item("Shoes",shoe.name+" ("+Math.round(shoe.miles)+" mi)");
+      for(const [k,v] of outfit(span,dark,kind))item(k,v);
+    }
     out.replaceChildren(...nodes)};
   pick.onchange=()=>{runHour.set(+list[+pick.value].time.slice(11,13));show()};
-  box.replaceChildren(el("h1","","👟 What to wear"),pick,out);show();box.hidden=false;
+  const nodes=[el("h1","","👟 What to wear"),pick,out];
+  if(sheetMsg)nodes.push(el("div","sub",sheetMsg));
+  if(!cfg||setupOpen){
+    nodes.push(el("div","sub","Connect your running log to add your planned run and shoes."),setupForm());
+  }else{
+    loadGoogle().catch(()=>{});
+    const bar=el("div","links"),r=el("button","ghost",data?"Refresh plan and shoes":"Sign in and load plan"),c=el("button","ghost","Setup");
+    r.type=c.type="button";r.onclick=refreshSheet;c.onclick=()=>{setupOpen=true;renderWear(lastWeather)};
+    bar.append(r,c);
+    if(data)nodes.push(el("div","sub","Plan read "+new Date(data.at).toLocaleDateString("en-US",{month:"short",day:"numeric"})));
+    nodes.push(bar);
+  }
+  box.replaceChildren(...nodes);show();box.hidden=false;
 }
 // Air quality from EPA AirNow monitors. The key is typed in on the phone and kept there, never in this code.
 const keyStore={get(){try{return localStorage.getItem("airnow-key")||""}catch(e){return""}},
