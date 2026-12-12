@@ -52,6 +52,8 @@ a{color:var(--accent)}
 .hrs{margin-top:4px}
 .hr{display:grid;grid-template-columns:54px 30px 44px 56px 1fr;gap:6px;align-items:center;padding:5px 0;font-size:.92rem;font-variant-numeric:tabular-nums}
 .dayhead{margin-top:10px}
+#wear select{font:inherit;width:100%;margin:8px 0;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#wear .item{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -69,6 +71,7 @@ a{color:var(--accent)}
 </div>
 <div id="status" role="status"></div>
 <section class="card" id="head" hidden></section>
+<section class="card" id="wear" hidden></section>
 <section class="card" id="air" hidden></section>
 <div class="tabs">
   <button id="tabH" type="button">Hourly</button>
@@ -193,7 +196,7 @@ async function geocode(q){
   return res.map(r=>({query:q,lat:(+r.lat).toFixed(4),lon:(+r.lon).toFixed(4),label:r.display_name}));
 }
 function busy(b){$("sync").disabled=b;$("sync").textContent=b?"Syncing…":"⟳ Sync"}
-function clearData(){$("head").hidden=true;for(const id of["hourly","daily"])$(id).replaceChildren(el("div","sub","No data yet."))}
+function clearData(){$("head").hidden=true;$("wear").hidden=true;for(const id of["hourly","daily"])$(id).replaceChildren(el("div","sub","No data yet."))}
 function row(label,ic,phrase,details,temp,low,wet){
   const r=el("div","row");r.append(el("div","",label),el("div","ico",ic));
   const mid=el("div");mid.append(el("div","",phrase));
@@ -269,6 +272,41 @@ function renderDaily(w){
     out.push(r)}
   $("daily").replaceChildren(...out);
 }
+// What to wear for a run. Running warms you up, so the body dresses about 15° warmer
+// than it feels outside. Hands get no such bonus: they are set for hands that chill easily.
+const runHour={get(){try{const v=localStorage.getItem("run-hour");return v===null?5:+v}catch(e){return 5}},
+  set(v){try{localStorage.setItem("run-hour",v)}catch(e){}}};
+function outfit(h,dark){
+  const feels=h.feels??h.temp, body=feels+15, pop=h.pop||0;
+  const windy=(h.gust||0)>=20, wet=pop>=40||/rain|shower|drizzle|sleet|snow/i.test(h.text);
+  const top=body>=75?"Singlet":body>=62?"Short-sleeve tee":body>=50?"Long-sleeve tech top":body>=38?"Long-sleeve base layer and light jacket":"Thermal base layer and insulated jacket";
+  const legs=body>=58?"Shorts":body>=45?"Shorts or light tights":body>=33?"Tights":"Thermal tights";
+  const hands=feels>55?"Nothing needed":feels>45?"Light gloves":feels>35?"Mittens, not gloves":feels>25?"Liner gloves under mittens, plus hand warmers":"Liners, insulated mittens and hand warmers";
+  const head=feels<=32?"Warm beanie and neck gaiter":feels<=45?"Beanie or ear band":wet?"Brimmed cap":feels>=65?"Cap or visor":"Nothing needed";
+  const extra=[];
+  if(wet)extra.push("Rain shell");else if(windy)extra.push("Wind shell");
+  if((wet||windy)&&feels<=45)extra.push("Waterproof or windproof mitt covers");
+  if(dark)extra.push("Headlamp and reflective gear");
+  if(feels<=32&&wet)extra.push("Watch for ice");
+  return[["Top",top],["Legs",legs],["Hands",hands],["Head",head],["Also",extra.join(", ")||"Nothing extra"]];
+}
+function renderWear(w){
+  const box=$("wear"),list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
+  if(!list.length){box.hidden=true;return}
+  const pick=el("select");pick.setAttribute("aria-label","Run start time");
+  list.forEach((h,i)=>{const o=el("option","",dayName(h.time)+", "+hourName(h.time));o.value=i;pick.append(o)});
+  pick.value=Math.max(0,list.findIndex(h=>+h.time.slice(11,13)===runHour.get()));
+  const out=el("div");
+  const show=()=>{const h=list[+pick.value],day=w.days.find(d=>d.date===h.time.slice(0,10))||{};
+    // dark if any part of the run's first hour is before sunrise or after sunset
+    const end=h.time.slice(0,14)+"59";
+    const dark=day.sunrise&&day.sunset?h.time<day.sunrise||end>day.sunset:!h.day;
+    const nodes=[el("div","sub",[h.text,deg(h.temp),h.feels!=null&&"feels "+deg(h.feels),"💧"+(h.pop||0)+"%",h.wind].filter(Boolean).join(" · "))];
+    for(const [k,v] of outfit(h,dark)){const r=el("div","item");r.append(el("div","sub",k),el("div","",v));nodes.push(r)}
+    out.replaceChildren(...nodes)};
+  pick.onchange=()=>{runHour.set(+list[+pick.value].time.slice(11,13));show()};
+  box.replaceChildren(el("h1","","👟 What to wear"),pick,out);show();box.hidden=false;
+}
 // Air quality from EPA AirNow monitors. The key is typed in on the phone and kept there, never in this code.
 const keyStore={get(){try{return localStorage.getItem("airnow-key")||""}catch(e){return""}},
   set(v){try{v?localStorage.setItem("airnow-key",v):localStorage.removeItem("airnow-key");return true}catch(e){return false}}};
@@ -311,7 +349,7 @@ async function load(next){
       target.lat=m[0].lat;target.lon=m[0].lon}
     const w=await fetchWeather(target.lat,target.lon);
     if(mine!==seq)return;
-    renderNow(w);renderHourly(w);renderDaily(w);store.set(target);
+    renderNow(w);renderWear(w);renderHourly(w);renderDaily(w);store.set(target);
     loadAir(target,mine);
     shown={...target};$("setHome").disabled=false;
     if(!homeStore.get())homeStore.set(shown);
