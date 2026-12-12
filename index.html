@@ -55,7 +55,9 @@ a{color:var(--accent)}
 #wear form{flex-direction:column;margin-top:8px}
 #wear .run{margin:6px 0;font-weight:600;white-space:pre-line}
 #wear .links{display:flex;gap:8px;margin-top:10px}
-#wear select{font:inherit;width:100%;margin:8px 0;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#wear .when{display:flex;gap:8px;margin:10px 0}
+#wear .when button{flex:1;padding:10px 6px}
+#wear .when input{flex:0 0 130px;padding:8px 10px}
 #wear .item{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 [hidden]{display:none!important}
 </style>
@@ -355,8 +357,9 @@ function pickShoe(kind,miles,shoes){
 }
 // What to wear for a run. Running warms you up, so the body dresses about 15° warmer
 // than it feels outside. Hands get no such bonus: they are set for hands that chill easily.
-const runHour={get(){try{const v=localStorage.getItem("run-hour");return v===null?5:+v}catch(e){return 5}},
-  set(v){try{localStorage.setItem("run-hour",v)}catch(e){}}};
+const runTime={get(){try{const v=localStorage.getItem("run-time");if(v)return v;const h=localStorage.getItem("run-hour");return h===null?"05:00":h.padStart(2,"0")+":00"}catch(e){return"05:00"}},
+  set(v){try{localStorage.setItem("run-time",v)}catch(e){}}};
+let wearDay=null; // 0 today, 1 tomorrow, null picks the next time your usual start comes around
 function outfit(hours,dark,kind){
   const feels=Math.min(...hours.map(h=>h.feels??h.temp)), body=feels+(kind==="speed"?20:15);
   const pop=Math.max(...hours.map(h=>h.pop||0));
@@ -379,18 +382,26 @@ function renderWear(w){
   const box=$("wear"),list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
   if(!list.length){box.hidden=true;return}
   const data=local.get("sheet-data"),cfg=local.get("sheet-setup");
-  const pick=el("select");pick.setAttribute("aria-label","Run start time");
-  list.forEach((h,i)=>{const o=el("option","",dayName(h.time)+", "+hourName(h.time));o.value=i;pick.append(o)});
-  pick.value=Math.max(0,list.findIndex(h=>+h.time.slice(11,13)===runHour.get()));
+  const today=w.now.slice(0,10),tomorrow=new Date(Date.parse(today+"T12:00:00Z")+864e5).toISOString().slice(0,10);
+  if(wearDay===null)wearDay=runTime.get().slice(0,2)>=w.now.slice(11,13)?0:1;
+  const when=el("div","when"),btns=["Today","Tomorrow"].map((n,k)=>{const x=el("button","",n);x.type="button";x.onclick=()=>{wearDay=k;show()};return x});
+  const clockIn=el("input");clockIn.type="time";clockIn.value=runTime.get();clockIn.setAttribute("aria-label","Run start time");
+  when.append(...btns,clockIn);
   const out=el("div");
-  const show=()=>{const i=+pick.value,h=list[i],date=h.time.slice(0,10);
-    const run=data&&data.days[date],kind=run?kindOf(run):"easy";
+  const show=()=>{
+    btns.forEach((x,k)=>{x.className=k===wearDay?"":"ghost";x.setAttribute("aria-pressed",k===wearDay)});
+    const date=wearDay?tomorrow:today,time=clockIn.value||runTime.get();
+    let i=list.findIndex(x=>x.time.slice(0,13)===date+"T"+time.slice(0,2));
+    const past=i<0&&!wearDay;if(i<0)i=past?0:list.findIndex(x=>x.time.slice(0,10)===date);
+    if(i<0){out.replaceChildren(el("div","sub","No forecast for that time yet."));return}
+    const h=list[i],start=past?h.time:date+"T"+time,run=data&&data.days[date],kind=run?kindOf(run):"easy";
     // about 10 minutes a mile; without a plan, look at the first hour
     const span=list.slice(i,i+Math.max(1,Math.ceil((run?run.miles:0)/6)));
     const day=w.days.find(d=>d.date===date)||{};
     const last=span[span.length-1].time,end=last.slice(0,14)+"59";
-    const dark=day.sunrise&&day.sunset?h.time<day.sunrise||end>day.sunset:!h.day;
+    const dark=day.sunrise&&day.sunset?start<day.sunrise||end>day.sunset:!h.day;
     const nodes=[];
+    if(past)nodes.push(el("div","sub","That time has passed, so this is for right now."));
     if(run)nodes.push(el("div","run",run.text));
     else if(data)nodes.push(el("div","sub","No plan in the sheet for this day."));
     nodes.push(el("div","sub",[h.text,deg(h.temp),h.feels!=null&&"feels "+deg(h.feels),"💧"+(h.pop||0)+"%",h.wind].filter(Boolean).join(" · ")));
@@ -401,8 +412,8 @@ function renderWear(w){
       for(const [k,v] of outfit(span,dark,kind))item(k,v);
     }
     out.replaceChildren(...nodes)};
-  pick.onchange=()=>{runHour.set(+list[+pick.value].time.slice(11,13));show()};
-  const nodes=[el("h1","","👟 What to wear"),pick,out];
+  clockIn.onchange=()=>{if(clockIn.value)runTime.set(clockIn.value);show()};
+  const nodes=[el("h1","","👟 What to wear"),when,out];
   if(sheetMsg)nodes.push(el("div","sub",sheetMsg));
   if(!cfg||setupOpen){
     nodes.push(el("div","sub","Connect your running log to add your planned run and shoes."),setupForm());
