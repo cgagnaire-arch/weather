@@ -365,12 +365,11 @@ function outfit(hours,dark,kind){
   const pop=Math.max(...hours.map(h=>h.pop||0));
   const windy=hours.some(h=>(h.gust||0)>=20), wet=pop>=40||hours.some(h=>/rain|shower|drizzle|sleet|snow/i.test(h.text));
   const top=body>=75?"Singlet":body>=62?"Short-sleeve tee":body>=50?"Long-sleeve tech top":body>=38?"Long-sleeve base layer and light jacket":"Thermal base layer and insulated jacket";
-  const legs=body>=58?"Shorts":body>=45?"Shorts or light tights":body>=33?"Tights":"Thermal tights";
-  const hands=feels>55?"Nothing needed":feels>45?"Light gloves":feels>35?"Mittens, not gloves":feels>25?"Liner gloves under mittens, plus hand warmers":"Liners, insulated mittens and hand warmers";
-  const head=feels<=32?"Warm beanie and neck gaiter":feels<=45?"Beanie or ear band":wet?"Brimmed cap":feels>=65?"Cap or visor":"Nothing needed";
+  const legs=Math.min(...hours.map(h=>h.temp))<50?"Running tights":"Shorts";
+  const hands=feels>55?"Nothing needed":feels>35?"Gloves":"Gloves, plus hand warmers";
+  const head="Running hat";
   const extra=[];
   if(wet)extra.push("Rain shell");else if(windy)extra.push("Wind shell");
-  if((wet||windy)&&feels<=45)extra.push("Waterproof or windproof mitt covers");
   if(dark)extra.push("Headlamp and reflective gear");
   if(feels<=32&&wet)extra.push("Watch for ice");
   if(kind==="speed"&&feels<=50)extra.push("Extra layer for the warm-up");
