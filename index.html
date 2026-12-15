@@ -369,13 +369,19 @@ function kindOf(run){
 // second step: it breaks ties (kind match, then the tightest "up to N miles" that fits), then the shoe with fewer miles wins.
 // To add a shoe, add a line here (the pattern matches the shoe's name in the gear table).
 const SHOE_GUIDE=[
-  {re:/mach 6|mach 7/i, long:1, speed:3, easy:2}, // light uptempo trainer: tempo, intervals, fartlek, daily
-  {re:/superblast/i,   long:3, speed:2, easy:2}, // max-cushion super trainer: long runs, marathon pace, uptempo
-  {re:/ghost/i,        long:1, speed:0, easy:3}, // firm, heavy daily trainer: easy runs, not for pace
-  {re:/kipride/i,      long:2, speed:1, easy:3}, // standard Kipride (not Max): light, versatile daily trainer
-  {re:/red ?hare/i,    long:3, speed:2, easy:2}, // bouncy super trainer: long runs and uptempo, less stable
-  {re:/evo sl/i,       long:1, speed:3, easy:1}  // light, bouncy: tempo, long tempo, intervals; wears out sooner
+  {re:/mach 6|mach 7/i, long:1, speed:3, easy:2, check:250, retire:300}, // light uptempo trainer: tempo, intervals, fartlek, daily
+  {re:/superblast/i,   long:3, speed:2, easy:2, check:300, retire:350}, // max-cushion super trainer: long runs, marathon pace, uptempo
+  {re:/ghost/i,        long:1, speed:0, easy:3, check:300, retire:350}, // firm, heavy daily trainer: easy runs, not for pace
+  {re:/kipride/i,      long:2, speed:1, easy:3, check:250, retire:300}, // standard Kipride (not Max): light, versatile daily trainer
+  {re:/red ?hare/i,    long:3, speed:2, easy:2, check:250, retire:300}, // bouncy super trainer: long runs and uptempo, less stable
+  {re:/evo sl/i,       long:1, speed:3, easy:1, check:200, retire:250}  // light, bouncy: tempo, long tempo, intervals; wears out sooner
 ];
+// Conservative wear limits for a 5'10", 180 lb runner (lower end of researched ranges). "check" = inspect the shoe,
+// "retire" = replace it. A shoe not in the guide gets the 250 / 300 default.
+function shoeWear(x){
+  const g=SHOE_GUIDE.find(e=>e.re.test(x.name))||{},check=g.check||250,retire=g.retire||300;
+  return x.miles>=retire?"retire":x.miles>=check?"check":"";
+}
 function pickShoe(kind,miles,shoes){
   if(!shoes.length||kind==="rest")return null;
   const want=kind==="race"?"long":kind;
@@ -446,6 +452,8 @@ function renderWear(w){
     if(kind!=="rest"){
       const shoe=data&&pickShoe(kind,run?run.miles:0,data.shoes);
       if(shoe)item("Shoes",shoe.name+" ("+Math.round(shoe.miles)+" mi)");
+      const worn=data?data.shoes.map(x=>[x,shoeWear(x)]).filter(w=>w[1]):[];
+      if(worn.length)item("Shoe wear",worn.map(([x,w])=>x.name+" "+Math.round(x.miles)+" mi: "+(w==="retire"?"time to retire":"check the wear")).join(" · "));
       for(const [k,v] of outfit(span,dark,kind))item(k,v);
     }
     out.replaceChildren(...nodes)};
