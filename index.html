@@ -364,19 +364,34 @@ function kindOf(run){
   if(/^\s*(LR|B2B)/.test(run.text))return"long";
   return/tempo|VO2|steady/i.test(run.text)?"speed":"easy";
 }
-// Each shoe's "Best For" text says which runs it suits (long, tempo/VO2, Zone 2/easy) and "up to N miles".
-// Pick the in-use shoe whose text fits the run and whose mileage cap is the tightest fit; ties go to the shoe with fewer miles.
+// Researched shoe guide (Dec 15, 2026), checked first. Scores say how well each shoe suits a run type:
+// 3 = made for it, 2 = good at it, 1 = works, 0 = poor fit. Cedric's own "Best For" text from the gear table is the
+// second step: it breaks ties (kind match, then the tightest "up to N miles" that fits), then the shoe with fewer miles wins.
+// To add a shoe, add a line here (the pattern matches the shoe's name in the gear table).
+const SHOE_GUIDE=[
+  {re:/mach 6|mach 7/i, long:1, speed:3, easy:2}, // light uptempo trainer: tempo, intervals, fartlek, daily
+  {re:/superblast/i,   long:3, speed:2, easy:2}, // max-cushion super trainer: long runs, marathon pace, uptempo
+  {re:/ghost/i,        long:1, speed:0, easy:3}, // firm, heavy daily trainer: easy runs, not for pace
+  {re:/kipride/i,      long:1, speed:0, easy:3}, // Kiprun daily trainer: easy miles (reviews were of the Kipride Max)
+  {re:/red ?hare/i,    long:3, speed:2, easy:2}, // bouncy super trainer: long runs and uptempo, less stable
+  {re:/evo sl/i,       long:1, speed:3, easy:1}  // light, bouncy: tempo, long tempo, intervals; wears out sooner
+];
 function pickShoe(kind,miles,shoes){
   if(!shoes.length||kind==="rest")return null;
-  const kinds=t=>{const k=[];if(/long runs?/i.test(t))k.push("long");if(/tempo|vo2|steady|speed|interval/i.test(t))k.push("speed");if(/zone 2|z2|easy/i.test(t))k.push("easy");return k};
   const want=kind==="race"?"long":kind;
-  const info=shoes.map(x=>({x,k:kinds(x.best||""),max:+((x.best||"").match(/up to\s*(\d+)/i)||[])[1]||Infinity}));
-  const byFewest=(a,b)=>a.x.miles-b.x.miles;
-  const fits=info.filter(i=>i.k.includes(want));
-  const ok=fits.filter(i=>i.max>=miles).sort((a,b)=>a.max-b.max||byFewest(a,b));
-  if(ok.length)return ok[0].x;
-  if(fits.length)return fits.sort((a,b)=>b.max-a.max||byFewest(a,b))[0].x; // longest cap, run is past every cap
-  return shoes.reduce((a,b)=>b.miles<a.miles?b:a);
+  const kinds=t=>{const k=[];if(/long runs?/i.test(t))k.push("long");if(/tempo|vo2|steady|speed|interval/i.test(t))k.push("speed");if(/zone 2|z2|easy/i.test(t))k.push("easy");return k};
+  const info=shoes.map(x=>{
+    const g=SHOE_GUIDE.find(e=>e.re.test(x.name));
+    const best=x.best||"";
+    return{x,score:g?g[want]:(kinds(best).includes(want)?2:0),known:!!g,
+      fit:kinds(best).includes(want),max:+((best.match(/up to\s*(\d+)/i)||[])[1])||Infinity};
+  });
+  const top=Math.max(...info.map(i=>i.score));
+  if(top<=0)return shoes.reduce((a,b)=>b.miles<a.miles?b:a);
+  const tied=info.filter(i=>i.score===top);
+  const rank=i=>[i.fit&&i.max>=miles?0:i.fit?1:2, i.fit&&i.max>=miles?i.max:i.fit?-i.max:0, i.x.miles];
+  tied.sort((a,b)=>{const p=rank(a),q=rank(b);for(let k=0;k<3;k++)if(p[k]!==q[k])return p[k]-q[k];return 0});
+  return tied[0].x;
 }
 // What to wear for a run. Running warms you up, so the body dresses about 15° warmer
 // than it feels outside. Hands get no such bonus: they are set for hands that chill easily.
