@@ -299,15 +299,17 @@ const serialDate=n=>new Date(Date.UTC(1899,11,30)+n*864e5).toISOString().slice(0
 function gearRows(grid){
   const out=[];let i=grid.findIndex(r=>/^Gear/.test(String(r[0]||"")));
   if(i<0)return out;
-  const col=(grid[i+1]||[]).findIndex(c=>/^\s*notes\s*$/i.test(String(c)));
+  const hdr=grid[i+1]||[];
+  const col=hdr.findIndex(c=>/^\s*notes\s*$/i.test(String(c))), bcol=hdr.findIndex(c=>/^\s*best for\s*$/i.test(String(c)));
   for(i+=2;i<grid.length&&typeof grid[i][0]==="number";i++){const r=grid[i];
-    out.push({name:[r[1],r[3]].filter(Boolean).join(" "),miles:+r[7]||0,note:col<0?null:String(r[col]||"").trim()})}
+    out.push({name:[r[1],r[3]].filter(Boolean).join(" "),miles:+r[7]||0,note:col<0?null:String(r[col]||"").trim(),best:bcol<0?null:String(r[bcol]||"").trim()})}
   return out;
 }
 // only shoes marked "In Use"; a table without a Notes column borrows the notes from the other one
 function inUse(current,fallback){
-  const notes=new Map(gearRows(fallback).map(x=>[x.name,x.note]));
-  return gearRows(current).filter(x=>/^in use$/i.test((x.note??notes.get(x.name))||"")).map(({name,miles})=>({name,miles}));
+  const other=new Map(gearRows(fallback).map(x=>[x.name,x]));
+  return gearRows(current).filter(x=>/^in use$/i.test((x.note??other.get(x.name)?.note)||""))
+    .map(x=>({name:x.name,miles:x.miles,best:x.best??other.get(x.name)?.best??""}));
 }
 // turn the sheet ranges into {days:{date:{miles,text}}, shoes:[{name,miles}]}
 function readSheet([g26,g27,maint,ultra]){
@@ -362,10 +364,19 @@ function kindOf(run){
   if(/^\s*(LR|B2B)/.test(run.text))return"long";
   return/tempo|VO2|steady/i.test(run.text)?"speed":"easy";
 }
+// Each shoe's "Best For" text says which runs it suits (long, tempo/VO2, Zone 2/easy) and "up to N miles".
+// Pick the in-use shoe whose text fits the run and whose mileage cap is the tightest fit; ties go to the shoe with fewer miles.
 function pickShoe(kind,miles,shoes){
   if(!shoes.length||kind==="rest")return null;
-  const want=kind==="long"||kind==="race"?/superblast/i:kind==="speed"?/mach/i:miles<=5?/kipride/i:/ghost/i;
-  return shoes.find(x=>want.test(x.name))||shoes.reduce((a,b)=>b.miles<a.miles?b:a);
+  const kinds=t=>{const k=[];if(/long runs?/i.test(t))k.push("long");if(/tempo|vo2|steady|speed|interval/i.test(t))k.push("speed");if(/zone 2|z2|easy/i.test(t))k.push("easy");return k};
+  const want=kind==="race"?"long":kind;
+  const info=shoes.map(x=>({x,k:kinds(x.best||""),max:+((x.best||"").match(/up to\s*(\d+)/i)||[])[1]||Infinity}));
+  const byFewest=(a,b)=>a.x.miles-b.x.miles;
+  const fits=info.filter(i=>i.k.includes(want));
+  const ok=fits.filter(i=>i.max>=miles).sort((a,b)=>a.max-b.max||byFewest(a,b));
+  if(ok.length)return ok[0].x;
+  if(fits.length)return fits.sort((a,b)=>b.max-a.max||byFewest(a,b))[0].x; // longest cap, run is past every cap
+  return shoes.reduce((a,b)=>b.miles<a.miles?b:a);
 }
 // What to wear for a run. Running warms you up, so the body dresses about 15° warmer
 // than it feels outside. Hands get no such bonus: they are set for hands that chill easily.
