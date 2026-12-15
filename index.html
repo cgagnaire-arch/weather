@@ -360,9 +360,12 @@ function setupForm(){
 }
 function kindOf(run){
   if(!run||!run.miles)return"rest";
-  if(/race/i.test(run.text))return"race";
-  if(/^\s*(LR|B2B)/.test(run.text))return"long";
-  return/tempo|VO2|steady/i.test(run.text)?"speed":"easy";
+  const t=run.text;
+  if(/\bRACE\b/.test(t))return"race";
+  // long runs have no "LR" since Dec 13: spot them by mile-long recoveries (reps), B2B, run/walk or distance
+  if(/^\s*(LR|B2B)/.test(t)||/M rec @|walk 1/.test(t))return"long";
+  if(/tempo|VO2|steady|3K.5K effort/i.test(t))return"speed";
+  return run.miles>=12?"long":"easy";
 }
 // Researched shoe guide (Dec 15, 2026), checked first. Scores say how well each shoe suits a run type:
 // 3 = made for it, 2 = good at it, 1 = works, 0 = poor fit. Cedric's own "Best For" text from the gear table is the
