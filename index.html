@@ -279,6 +279,10 @@ function renderDaily(w){
 }
 // Training plan and shoes come from the running log sheet, read with a Google sign-in on the phone.
 // The sign-in ID and sheet link are typed in once and kept in this browser, never in this code.
+// Built-in setup: the Google client ID is not a secret (it is visible in any sign-in page) and the sheet is private to
+// Cedric's Google account, so neither opens anything to others. The AirNow key is NOT here: it lives in the sheet's
+// "App Settings" tab and is read after sign-in. The Setup form still overrides these.
+const DEFAULT_SETUP={client:"949497741022-47jhunq9j0hvslmoclae8j0abu49n3ce.apps.googleusercontent.com",sheet:"1p3ye8bD1uoEsWD6ShneM7Q-kRZpUFgAX6rYuXzz5FAQ"};
 const local={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
   set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 let gsi=null,token=null,tokenEnds=0,lastWeather=null,sheetMsg="",setupOpen=false;
@@ -332,7 +336,7 @@ function readSheet([g26,g27,maint,ultra]){
   return{days,shoes,at:Date.now()};
 }
 async function refreshSheet(){
-  const cfg=local.get("sheet-setup");if(!cfg)return;
+  const cfg=local.get("sheet-setup")||DEFAULT_SETUP;
   try{
     await loadGoogle();const t=await signIn(cfg.client);
     const q=new URLSearchParams({valueRenderOption:"UNFORMATTED_VALUE"});
@@ -342,11 +346,26 @@ async function refreshSheet(){
     const data=readSheet((await res.json()).valueRanges.map(v=>v.values||[]));
     if(!Object.keys(data.days).length)throw new Error("No training plan found in that sheet");
     local.set("sheet-data",data);sheetMsg="";setupOpen=false;
+    await loadSettings(cfg,t);
   }catch(e){sheetMsg="Couldn't read the sheet: "+e.message+"."}
   if(lastWeather)renderWear(lastWeather);
 }
+// Settings kept in the sheet's "App Settings" tab (A = name, B = value), so a cleared browser or a second device gets them back.
+// A missing tab or a failed read never stops the plan from loading.
+async function loadSettings(cfg,t){
+  try{
+    const res=await fetch("https://sheets.googleapis.com/v4/spreadsheets/"+cfg.sheet+"/values/"+encodeURIComponent("'App Settings'!A1:B30")+"?valueRenderOption=UNFORMATTED_VALUE",
+      {headers:{Authorization:"Bearer "+t},signal:AbortSignal.timeout(15000)});
+    if(!res.ok)return;
+    for(const r of (await res.json()).values||[]){
+      const k=String(r[0]||"").trim(),v=String(r[1]??"").trim();if(!v)continue;
+      if(k==="airnow-key"&&keyStore.get()!==v){keyStore.set(v);if(shown)loadAir(shown,seq)}
+      if(k==="run-time"&&/^\d{1,2}:\d\d$/.test(v)&&localStorage.getItem("run-time")===null&&localStorage.getItem("run-hour")===null)runTime.set(v.padStart(5,"0"));
+    }
+  }catch(e){}
+}
 function setupForm(){
-  const cfg=local.get("sheet-setup")||{},f=el("form"),a=el("input"),b=el("input"),save=el("button","","Connect");
+  const cfg=local.get("sheet-setup")||DEFAULT_SETUP,f=el("form"),a=el("input"),b=el("input"),save=el("button","","Connect");
   a.placeholder="Google client ID";a.setAttribute("aria-label","Google client ID");a.value=cfg.client||"";
   b.placeholder="Running Log sheet link";b.setAttribute("aria-label","Running Log sheet link");b.value=cfg.sheet||"";
   a.autocomplete=b.autocomplete="off";save.type="submit";f.append(a,b,save);
@@ -431,7 +450,7 @@ function renderWear(w){
   lastWeather=w;
   const box=$("wear"),list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
   if(!list.length){box.hidden=true;return}
-  const data=local.get("sheet-data"),cfg=local.get("sheet-setup");
+  const data=local.get("sheet-data"),cfg=local.get("sheet-setup")||DEFAULT_SETUP;
   const today=w.now.slice(0,10),tomorrow=new Date(Date.parse(today+"T12:00:00Z")+864e5).toISOString().slice(0,10);
   if(wearDay===null)wearDay=runTime.get().slice(0,2)>=w.now.slice(11,13)?0:1;
   const when=el("div","when"),btns=["Today","Tomorrow"].map((n,k)=>{const x=el("button","",n);x.type="button";x.onclick=()=>{wearDay=k;show()};return x});
@@ -495,7 +514,7 @@ function keyForm(box,msg){
 }
 async function loadAir(target,mine){
   const box=$("air"),key=keyStore.get();
-  if(!key)return keyForm(box,"Add your free AirNow key to see air quality and smoke.");
+  if(!key)return keyForm(box,"Add your free AirNow key to see air quality and smoke. If it is saved in your sheet's App Settings tab, tap Sign in under What to wear and it loads by itself.");
   box.replaceChildren(el("div","sub","Getting air quality…"));box.hidden=false;
   const change=el("button","ghost","Change key");change.type="button";change.onclick=()=>keyForm(box,"Enter a new AirNow key.");
   try{
