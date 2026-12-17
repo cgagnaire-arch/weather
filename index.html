@@ -281,7 +281,7 @@ function renderDaily(w){
 // The sign-in ID and sheet link are typed in once and kept in this browser, never in this code.
 // Built-in setup: the Google client ID is not a secret (it is visible in any sign-in page) and the sheet is private to
 // Cedric's Google account, so neither opens anything to others. The AirNow key is NOT here: it lives in the sheet's
-// "App Settings" tab and is read after sign-in. The Setup form still overrides these.
+// "App Settings" tab and is read after sign-in. A saved Setup is ignored on purpose: a mistyped saved ID kept overriding the right one (Dec 17).
 const DEFAULT_SETUP={client:"949497741022-47jhunq9j0hvslmoclae8j0abu49n3ce.apps.googleusercontent.com",sheet:"1p3ye8bD1uoEsWD6ShneM7Q-kRZpUFgAX6rYuXzz5FAQ"};
 const local={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
   set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
@@ -336,7 +336,7 @@ function readSheet([g26,g27,maint,ultra]){
   return{days,shoes,at:Date.now()};
 }
 async function refreshSheet(){
-  const cfg=local.get("sheet-setup")||DEFAULT_SETUP;
+  const cfg=DEFAULT_SETUP;
   try{
     await loadGoogle();const t=await signIn(cfg.client);
     const q=new URLSearchParams({valueRenderOption:"UNFORMATTED_VALUE"});
@@ -365,7 +365,7 @@ async function loadSettings(cfg,t){
   }catch(e){}
 }
 function setupForm(){
-  const cfg=local.get("sheet-setup")||DEFAULT_SETUP,f=el("form"),a=el("input"),b=el("input"),save=el("button","","Connect");
+  const cfg=DEFAULT_SETUP,f=el("form"),a=el("input"),b=el("input"),save=el("button","","Connect");
   a.placeholder="Google client ID";a.setAttribute("aria-label","Google client ID");a.value=cfg.client||"";
   b.placeholder="Running Log sheet link";b.setAttribute("aria-label","Running Log sheet link");b.value=cfg.sheet||"";
   a.autocomplete=b.autocomplete="off";save.type="submit";f.append(a,b,save);
@@ -450,7 +450,7 @@ function renderWear(w){
   lastWeather=w;
   const box=$("wear"),list=w.hours.filter(h=>h.time.slice(0,13)>=w.now.slice(0,13)).slice(0,48);
   if(!list.length){box.hidden=true;return}
-  const data=local.get("sheet-data"),cfg=local.get("sheet-setup")||DEFAULT_SETUP;
+  const data=local.get("sheet-data"),cfg=DEFAULT_SETUP;
   const today=w.now.slice(0,10),tomorrow=new Date(Date.parse(today+"T12:00:00Z")+864e5).toISOString().slice(0,10);
   if(wearDay===null)wearDay=runTime.get().slice(0,2)>=w.now.slice(11,13)?0:1;
   const when=el("div","when"),btns=["Today","Tomorrow"].map((n,k)=>{const x=el("button","",n);x.type="button";x.onclick=()=>{wearDay=k;show()};return x});
@@ -492,7 +492,7 @@ function renderWear(w){
     loadGoogle().catch(()=>{});
     const bar=el("div","links"),r=el("button","ghost",data?"Refresh plan and shoes":"Sign in and load plan"),c=el("button","ghost","Setup");
     r.type=c.type="button";r.onclick=refreshSheet;c.onclick=()=>{setupOpen=true;renderWear(lastWeather)};
-    bar.append(r,c);
+    bar.append(r);
     if(data)nodes.push(el("div","sub","Plan read "+new Date(data.at).toLocaleDateString("en-US",{month:"short",day:"numeric"})));
     nodes.push(bar);
   }
