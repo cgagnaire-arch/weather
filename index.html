@@ -381,9 +381,13 @@ const SHOE_GUIDE=[
 ];
 // Conservative wear limits for a 5'10", 180 lb runner (lower end of researched ranges). "check" = inspect the shoe,
 // "retire" = replace it. A shoe not in the guide gets the 250 / 300 default.
+function shoeLimits(x){
+  const g=SHOE_GUIDE.find(e=>e.re.test(x.name))||{};
+  return{check:g.check||250,retire:g.retire||300};
+}
 function shoeWear(x){
-  const g=SHOE_GUIDE.find(e=>e.re.test(x.name))||{},check=g.check||250,retire=g.retire||300;
-  return x.miles>=retire?"retire":x.miles>=check?"check":"";
+  const l=shoeLimits(x);
+  return x.miles>=l.retire?"retire":x.miles>=l.check?"check":"";
 }
 function pickShoe(kind,miles,shoes){
   if(!shoes.length||kind==="rest")return null;
@@ -455,8 +459,8 @@ function renderWear(w){
     if(kind!=="rest"){
       const shoe=data&&pickShoe(kind,run?run.miles:0,data.shoes);
       if(shoe)item("Shoes",shoe.name+" ("+Math.round(shoe.miles)+" mi)");
-      const w=shoe?shoeWear(shoe):"";
-      if(w)item("Shoe wear",shoe.name+" "+Math.round(shoe.miles)+" mi: "+(w==="retire"?"time to retire":"check the wear"));
+      if(shoe){const w=shoeWear(shoe),lim=shoeLimits(shoe);
+        item("Shoe wear",shoe.name+" "+Math.round(shoe.miles)+" mi: "+(w==="retire"?"time to retire":w==="check"?"check the wear":Math.round(lim.check-shoe.miles)+" mi until check"))}
       for(const [k,v] of outfit(span,dark,kind))item(k,v);
     }
     out.replaceChildren(...nodes)};
