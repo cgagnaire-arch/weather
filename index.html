@@ -455,8 +455,8 @@ function renderWear(w){
     if(kind!=="rest"){
       const shoe=data&&pickShoe(kind,run?run.miles:0,data.shoes);
       if(shoe)item("Shoes",shoe.name+" ("+Math.round(shoe.miles)+" mi)");
-      const worn=data?data.shoes.map(x=>[x,shoeWear(x)]).filter(w=>w[1]):[];
-      if(worn.length)item("Shoe wear",worn.map(([x,w])=>x.name+" "+Math.round(x.miles)+" mi: "+(w==="retire"?"time to retire":"check the wear")).join(" · "));
+      const w=shoe?shoeWear(shoe):"";
+      if(w)item("Shoe wear",shoe.name+" "+Math.round(shoe.miles)+" mi: "+(w==="retire"?"time to retire":"check the wear"));
       for(const [k,v] of outfit(span,dark,kind))item(k,v);
     }
     out.replaceChildren(...nodes)};
