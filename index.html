@@ -298,6 +298,9 @@ function signIn(clientId){
     callback:r=>{if(r.error)return no(new Error(r.error));token=r.access_token;tokenEnds=Date.now()+(r.expires_in-60)*1000;ok(token)},
     error_callback:e=>no(new Error(e.type==="popup_closed"?"Sign-in window was closed":e.message||"Sign-in failed"))}).requestAccessToken()});
 }
+// Runs live on the "27 tab from this day on; the "26 tab is deleted on January 2, 2027, so it must not be asked for after that
+const YEAR27="2027-01-01";
+const sheetToday=()=>localIso(Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0,10);
 const serialDate=n=>new Date(Date.UTC(1899,11,30)+n*864e5).toISOString().slice(0,10);
 // rows of the gear table, plus each shoe's note if the table has a "Notes" column
 function gearRows(grid){
@@ -319,20 +322,19 @@ function inUse(current,fallback){
 function readSheet([g26,g27,maint,ultra]){
   const days={};
   const describe=(rows,wk,d)=>{const r=rows.find(x=>new RegExp("^Week "+wk+"(?!\\d)").test(String(x[0]||"")));return r?String(r[d+1]||""):""};
-  for(const [grid,plan,first,last] of [[g26,maint,"2026-01-01","2027-01-03"],[g27,ultra,"2027-01-04","2027-12-31"]])
+  for(const [grid,plan,first,last] of [[g26,maint,"2026-01-01","2026-12-31"],[g27,maint,YEAR27,"2027-01-03"],[g27,ultra,"2027-01-04","2027-12-31"]])
     for(const row of grid){
       if(typeof row[1]!=="number")continue;
       for(let d=0;d<7;d++){
         const date=serialDate(row[1]+d);if(date<first||date>last)continue;
         const miles=+row[3+4*d]||0;
-        let text=miles?describe(plan,row[0],d):"Rest day";
+        let text=miles?describe(plan,date>=YEAR27&&plan===maint?7:row[0],d):"Rest day";
         // Fridays are Z2 from Dec 11 to Jan 1
         if(miles&&d===4&&date>="2026-12-11"&&date<="2027-01-01")text="Z2 "+miles+"M";
         days[date]={miles,text:text||miles+"M run"};
       }
     }
-  const today=localIso(Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0,10);
-  const shoes=inUse(today>="2027-01-04"?g27:g26,g26);
+  const shoes=inUse(sheetToday()>=YEAR27?g27:g26,g26);
   return{days,shoes,at:Date.now()};
 }
 async function refreshSheet(){
@@ -340,10 +342,12 @@ async function refreshSheet(){
   try{
     await loadGoogle();const t=await signIn(cfg.client);
     const q=new URLSearchParams({valueRenderOption:"UNFORMATTED_VALUE"});
-    for(const r of ["'\"26'!A1:AF120","'\"27'!A1:AF120","'Maint Sched v2'!A1:I20","'Centennial 100K'!A1:I34"])q.append("ranges",r);
+    const old=sheetToday()<YEAR27;
+    for(const r of [...(old?["'\"26'!A1:AF120"]:[]),"'\"27'!A1:AF120","'Maint Sched v2'!A1:I20","'Centennial 100K'!A1:I34"])q.append("ranges",r);
     const res=await fetch("https://sheets.googleapis.com/v4/spreadsheets/"+cfg.sheet+"/values:batchGet?"+q,{headers:{Authorization:"Bearer "+t},signal:AbortSignal.timeout(25000)});
     if(!res.ok){if(res.status===401)token=null;throw new Error("Google Sheets returned "+res.status)}
-    const data=readSheet((await res.json()).valueRanges.map(v=>v.values||[]));
+    const got=(await res.json()).valueRanges.map(v=>v.values||[]);
+    const data=readSheet(old?got:[[],...got]);
     if(!Object.keys(data.days).length)throw new Error("No training plan found in that sheet");
     local.set("sheet-data",data);sheetMsg="";setupOpen=false;
     await loadSettings(cfg,t);
